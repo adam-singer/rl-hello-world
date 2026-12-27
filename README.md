@@ -59,3 +59,53 @@ Look at episodes 5 and 20 in the default run. All evaluation attempts time out a
 5. **Change the environment.** In `gridworld.py`, move `X` from the third row's second column to its first column. Predict the new shortest safe route, then retrain and check the arrows.
 
 Run `python3 gridworld.py --help` to see all the settings. Read `step()` for the environment rules and `train_episode()` for the learning update.
+
+## Q-learning formula and algorithm
+
+`Q[s, a]` is the table entry for taking action `a` in state `s`. In this grid, a state is a square and an action is a direction. After taking `a`, the agent observes a reward `r` and a new state `s_next`. It then updates one entry.
+
+```text
+target = r + γ × max over moves a_next of Q[s_next, a_next]
+Q[s, a] ← Q[s, a] + α × (target − Q[s, a])
+```
+
+The maximum looks at the highest Q-value in the next square's row. The difference `target − Q[s, a]` is how far the current estimate is from the target. At the goal or trap, the target is simply `r` because there are no more moves in the task. The 60-move limit ends the episode after the update. If the last move lands on an ordinary square, the update still includes that square's best Q-value.
+
+### Parameters
+
+| Parameter | Default | What it controls |
+| --- | --- | --- |
+| `α` (alpha), `--alpha` | `0.2` | The learning rate. Each update closes 20% of the gap between the current Q-value and the target. At `0`, the estimate stays fixed. At `1`, the target replaces the old estimate. |
+| `γ` (gamma), `--gamma` | `0.95` | The discount factor. A reward one step beyond the immediate reward gets weight `0.95`, and one two steps beyond gets weight `0.95²`. At `0`, only the immediate reward contributes to the target. At `1`, future rewards receive full weight. |
+| `ε` (epsilon), `--epsilon` | `0.2` | The probability of choosing a move uniformly at random during training. Otherwise, the agent picks a highest-valued move and breaks ties randomly. At `0`, its choices are always greedy. At `1`, every training move is sampled randomly. |
+
+Each of these three parameters accepts values from `0` to `1`. `--episodes` sets the number of training episodes (default `500`), and `--seed` sets the random seed (default `7`) so you can repeat a run.
+
+### Training pseudocode
+
+```text
+Set Q[s, a] = 0 for every square where the agent can act and every move
+
+For each training episode:
+    s = starting square
+
+    For up to 60 moves:
+        With probability ε, pick a uniformly random move a
+        Otherwise, pick the move a with the highest Q[s, a]
+            (break ties randomly)
+
+        Take a and observe reward r and next square s_next
+        target = r
+
+        If s_next is neither the goal nor the trap:
+            target = r + γ × highest Q-value at s_next
+
+        Q[s, a] = Q[s, a] + α × (target − Q[s, a])
+
+        If s_next is the goal or the trap:
+            End this episode
+
+        s = s_next
+```
+
+For example, if moving right reaches the goal for `+1`, that move's target is `1` every time. With `α = 0.2`, the first update takes its Q-value from `0` to `0.20`. The second update closes 20% of the remaining `0.80` gap, taking it to `0.36`. During evaluation, the agent always picks a highest-valued move, breaks ties randomly, and leaves the table unchanged.
