@@ -44,18 +44,35 @@ def best_actions(values):
     return [action for action, value in values.items() if value == best]
 
 
+def new_q_table():
+    return {
+        state: dict.fromkeys(ACTIONS, 0.0)
+        for state, tile in STATES.items()
+        if tile not in REWARDS
+    }
+
+
+def choose_action(q, state, rng, epsilon):
+    roll = rng.random()
+    choices = ACTION_NAMES if roll < epsilon else best_actions(q[state])
+    return rng.choice(choices), roll
+
+
+def q_update(old_value, reward, best_next, alpha, gamma):
+    """Compute the target and new Q-value. A terminal move has no best_next."""
+    target = reward if best_next is None else reward + gamma * best_next
+    return target, old_value + alpha * (target - old_value)
+
+
 def train_episode(q, rng, epsilon, alpha, gamma):
     state = START
     for _ in range(STEP_LIMIT):
-        if rng.random() < epsilon:
-            action = rng.choice(ACTION_NAMES)
-        else:
-            action = rng.choice(best_actions(q[state]))
-
+        action, _ = choose_action(q, state, rng, epsilon)
         next_state, reward, terminal = step(state, action)
         # The goal and trap end the task. The time limit only caps the rollout.
-        target = reward if terminal else reward + gamma * max(q[next_state].values())
-        q[state][action] += alpha * (target - q[state][action])
+        best_next = None if terminal else max(q[next_state].values())
+        _, new_value = q_update(q[state][action], reward, best_next, alpha, gamma)
+        q[state][action] = new_value
 
         if terminal:
             break
@@ -154,11 +171,7 @@ def main():
         play()
         return
 
-    q = {
-        state: dict.fromkeys(ACTIONS, 0.0)
-        for state, tile in STATES.items()
-        if tile not in REWARDS
-    }
+    q = new_q_table()
     rng = random.Random(args.seed)
     checkpoints = {1, args.episodes // 100, args.episodes // 25, args.episodes // 5, args.episodes}
 

@@ -60,6 +60,18 @@ Look at episodes 5 and 20 in the default run. All evaluation attempts time out a
 
 Run `python3 gridworld.py --help` to see all the settings. Read `step()` for the environment rules and `train_episode()` for the learning update.
 
+## Step through Q-learning in the terminal
+
+Run the walkthrough in a macOS or Linux terminal with Python 3.10 or later. It uses Python's built-in `curses` library and fits in a standard 80 × 24 terminal.
+
+```sh
+python3 q_learning_walkthrough.py
+```
+
+Press **Enter** to advance through action selection, the observed reward, the target calculation, and the Q-value update. The formula panel plugs in the actual numbers, and the full table highlights the cell being updated. Press **N** to jump to the update for the current move, or **Q** to quit.
+
+Use `--episodes 3` to follow the same table across three episodes. Pass `--alpha`, `--gamma`, `--epsilon`, or `--seed` to experiment with the same parameters as the original example. To print each move's calculations and updated table without pausing, add `--auto`.
+
 ## Q-learning formula and algorithm
 
 `Q[s, a]` is the table entry for taking action `a` in state `s`. In this grid, a state is a square and an action is a direction. After taking `a`, the agent observes a reward `r` and a new state `s_next`. It then updates one entry.
