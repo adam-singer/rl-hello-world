@@ -307,3 +307,85 @@ The default seed `123` starts by moving up, so `Q[(0,3), up]` becomes `−0.008`
 The weighted next value is `0.05 × (−0.008) = −0.0004`. With `γ = 0.95`, the Expected SARSA target is **`−0.04038`**. The comparison sample picks up, so SARSA’s target is `−0.0476`. Q-learning uses the highest next Q-value, `0`, giving a target of `−0.04`. With `α = 0.2` and an old value of zero, the Expected SARSA update sets `Q[(0,2), down]` to `−0.008076`.
 
 Try `--epsilon 0` to see the Expected SARSA and Q-learning targets agree on each displayed move. Try `--epsilon 1` to see the target use the simple average of the four Q-values.
+
+## True Online SARSA(λ)
+
+```sh
+python3 true_online_sarsa_walkthrough.py
+```
+
+![True Online SARSA lambda on the second wall bump, showing the Dutch trace and prediction correction](docs/screenshots/true-online-sarsa.png)
+
+Both learners start with zero Q-values and follow the same eight moves on the original grid. The first two moves go left into the boundary from `(0,3)`, so they revisit the same square-action pair. The remaining six moves lead to the goal. Press **Enter** or **→** to advance, **←** to go back, **1** to see accumulating-trace SARSA(λ), **2** to see True Online SARSA(λ), or **G** to jump to the goal. Switching methods keeps your place on the route. The left table highlights every Q-value changed on the current move. The right table highlights the current move’s eligibility trace.
+
+The implementation is the one-hot, tabular version of Algorithm 3 in [True Online Temporal-Difference Learning](https://www.jmlr.org/papers/v17/15-599.html). See [the paper’s pseudocode on page 15](https://www.jmlr.org/papers/volume17/15-599/15-599.pdf#page=15).
+
+### How it connects the earlier examples
+
+There are two decisions to keep separate. The first is **which estimate to use at the end of a return**. Q-learning uses the highest next Q-value. SARSA uses the next action it sampled and will take. Expected SARSA averages over the policy’s possible next actions. True Online SARSA still uses the sampled next action, just like ordinary SARSA.
+
+The second decision is **how to assign credit across time**. One-step SARSA uses the next reward and a Q-value estimate. Three-step SARSA uses three observed rewards, then bootstraps from the action three moves ahead if the episode continues. A λ-return blends one-step, two-step, and longer returns, with `λ` controlling how much weight goes to the longer ones.
+
+This gives two ways to describe the same learning goal:
+
+- The **forward view** builds a target for a visited square-action pair using the rewards that have arrived since that visit. If there are `m` observed steps available, it gives the `n`-step return weight `(1 − λ) × λ^(n−1)` for `n < m`, and gives the longest available return the remaining weight `λ^(m−1)`. The longest return bootstraps from the next sampled action if the task is still going. At the goal or trap it ends with the last reward. For example, with three rewards available and `λ = 0.9`, the weights are `0.10`, `0.09`, and `0.81`.
+- The **backward view** starts with the newest one-step prediction error and uses eligibility traces to send that error back to earlier moves. The ordinary accumulating-trace demo approximates the online forward view. True Online SARSA uses a Dutch trace and a correction for changing Q-values. With a tabular representation, those updates give exactly the same Q-table after each move as recomputing the online forward view over the observed episode prefix. [True Online Temporal-Difference Learning, Sections 3 and 4](https://www.jmlr.org/papers/v17/15-599.html)
+
+The online forward view can revise an earlier target whenever a new reward arrives. It needs only the rewards observed so far. The trace implementation makes the equivalent update directly, without replaying every earlier transition after each move.
+
+### The Dutch trace and Q-value correction
+
+Treat each square-action pair as a cell `i` in the Q-table. A **one-hot feature** for the move just taken has value `1` at that cell and `0` everywhere else. Call this indicator `active[i]`. Here is the tabular update in the order the program applies it.
+
+```text
+At the start of each episode, clear all traces and set Qold = 0
+
+Take the current action and observe reward r and the next square
+Sample the next action if the task continues
+Qnow  = the current move's Q-value before the update
+Qnext = the next action's Q-value before the update (0 at goal or trap)
+δ     = r + γ × Qnext − Qnow
+c     = Qnow − Qold
+
+increment = 1 − α × γ × λ × old trace of the current move
+For each cell i:
+    e[i] ← γ × λ × e[i] + increment × active[i]
+    Q[i] ← Q[i] + α × (δ × e[i] + c × (e[i] − active[i]))
+
+Qold ← the Qnext saved before this update
+Carry the sampled next action into the next move
+```
+
+**What changes in the trace.** Both versions decay the old trace by `γ × λ`. Accumulating SARSA then adds `1` to the current cell. The Dutch trace adds `1 − α × γ × λ × old_trace` there. A fresh cell with zero trace still gets `1`. Revisiting a cell whose trace is still active gives it a smaller increment.
+
+**What `Qold` remembers.** On the previous move, you already looked up the value of the action that is now being taken. The previous update may have changed that value. `c` measures the difference between the current value and the saved prediction. The correction uses the trace weights and subtracts the current cell’s one-hot term. Saving `Qnext` before updating the table is what lets the next step measure that difference.
+
+**Why `λ = 0` recovers one-step SARSA.** With zero decay, the current cell has trace `1` and every other cell has trace `0`. The trace and the one-hot indicator are equal, so the correction vanishes. The remaining update is `Qnow ← Qnow + α × δ`.
+
+### Work through the two wall bumps
+
+The defaults are `α = 0.2`, `γ = 0.95`, and `λ = 0.9`, so the decay multiplier is `0.855`. The first bump earns `−0.04`. Both methods give the left action at `(0,3)` a trace of `1` and a Q-value of `−0.008`.
+
+On the second bump, that cell already has a trace of `1`. The accumulating trace becomes `0.855 + 1 = 1.855`. The Dutch increment is `1 − 0.2 × 0.855 × 1 = 0.829`, so the Dutch trace becomes `0.855 + 0.829 = 1.684`. The saved prediction is `0` and the current Q-value is `−0.008`, so `c = −0.008`. The next action is up and its Q-value is still `0`, giving `δ = −0.04 − (−0.008) = −0.032`.
+
+True Online SARSA changes the current Q-value by `0.2 × [−0.032 × 1.684 − 0.008 × (1.684 − 1)] = −0.011872`. The accumulating update gives `0.2 × (−0.032) × 1.855 = −0.011872`. Both reach the same Q-value on this move, even though their traces differ.
+
+| After move | Accumulating trace for `(0,3)` left | Dutch trace | Accumulating Q | True online Q |
+| --- | ---: | ---: | ---: | ---: |
+| 1, first bump | 1 | 1 | −0.008 | −0.008 |
+| 2, second bump | 1.855 | 1.684 | −0.019872 | −0.019872 |
+| 3, first move up | 1.586025 | 1.43982 | −0.0325602 | −0.03139056 |
+
+On move three, the agent moves up. The old left action still receives an update because its trace remains active. Its two trace weights differ, so its Q-values are now different too. Run `python3 true_online_sarsa_walkthrough.py --auto` to see the stored prediction, correction, and watched Q-value at every move, or add `--lambda 0` to check that the two learners agree throughout.
+
+### Train with epsilon-greedy exploration
+
+```sh
+python3 true_online_sarsa_walkthrough.py --train
+```
+
+![True Online SARSA lambda training at the first goal, showing the episode and trace updates](docs/screenshots/true-online-sarsa-training.png)
+
+Training mode starts from zero Q-values and chooses actions using epsilon-greedy exploration. Press **E/P** to switch episodes and **G** to see the first goal if the agent reaches one. The default run reaches its first goal in episode four. There are 12 episodes by default. Try `--episodes 25 --epsilon 0.1 --seed 12` to watch another run, or add `--auto` for the move-by-move trace.
+
+The Q-table persists across episodes. Both the eligibility traces and `Qold` reset at each start. The goal or trap has no next Q-value. A 60-move time limit is a cutoff in the demo, so its last update can still bootstrap from a nonterminal square before the reset. The fixed route is the experiment for comparing the two update rules under identical experience. Training mode shows how the True Online learner’s own decisions change as its Q-table changes.

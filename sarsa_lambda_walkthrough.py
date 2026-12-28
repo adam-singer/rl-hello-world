@@ -56,26 +56,34 @@ def update_traces(q, traces, move, next_value, alpha, gamma, decay, roll=None):
     return TraceFrame(deepcopy(q), deepcopy(traces), updates, target, error, roll)
 
 
-def trace_frames(route, alpha, gamma, lambda_value):
+def accumulating_updates(q, traces, alpha, gamma, decay):
+    def update(move, next_value, roll=None):
+        return update_traces(q, traces, move, next_value, alpha, gamma, decay, roll)
+
+    return update
+
+
+def trace_frames(route, alpha, gamma, lambda_value, make_update=accumulating_updates):
     q = new_q_table()
     traces = new_q_table()
-    decay = gamma * lambda_value
+    update = make_update(q, traces, alpha, gamma, gamma * lambda_value)
     frames = [TraceFrame(deepcopy(q), deepcopy(traces), {})]
     for index, move in enumerate(route):
         next_value = None
         if not move.terminal:
             next_move = route[index + 1]
             next_value = q[next_move.state][next_move.action]
-        frames.append(update_traces(q, traces, move, next_value, alpha, gamma, decay))
+        frames.append(update(move, next_value))
     return frames
 
 
-def train_episodes(args, lambda_value):
+def train_episodes(args, lambda_value, make_update=accumulating_updates):
     q = new_q_table()
     rng = random.Random(args.seed)
     decay = args.gamma * lambda_value
     for _ in range(args.episodes):
         traces = new_q_table()
+        update = make_update(q, traces, args.alpha, args.gamma, decay)
         frames = [TraceFrame(deepcopy(q), deepcopy(traces), {})]
         route = []
         state = START
@@ -88,7 +96,7 @@ def train_episodes(args, lambda_value):
             if not terminal:
                 next_action, next_roll = choose_action(q, next_state, rng, args.epsilon)
                 next_value = q[next_state][next_action]
-            frames.append(update_traces(q, traces, move, next_value, args.alpha, args.gamma, decay, roll))
+            frames.append(update(move, next_value, roll))
             if terminal:
                 break
             # Keep the action used in the target for the next turn.
@@ -100,7 +108,7 @@ def episode_outcome(episode):
     return {"G": "Goal reached", "X": "Trap reached"}.get(episode.route[-1].terminal, "Move limit")
 
 
-def draw(screen, args, episode, index, lambda_value, episode_number, first_goal):
+def draw_trace_tables(screen, episode, index, headings, formula_title, formulas, controls):
     screen.erase()
     frame = episode.frames[index]
     height, width = screen.getmaxyx()
@@ -115,36 +123,19 @@ def draw(screen, args, episode, index, lambda_value, episode_number, first_goal)
         return False
 
     accent = curses.A_BOLD | (curses.color_pair(1) if curses.has_colors() else 0)
-    route = episode.route
-    move = route[index - 1] if index else None
+    move = episode.route[index - 1] if index else None
     position = move.next_state if move else START
-    caption = "Start · traces reset" if args.train else "Start"
-    if move:
-        result = episode_outcome(episode) if index == len(route) else f"Moved {move.action}"
-        caption = f"{result}  r {move.reward:+g}"
-    title = "SARSA(λ) walkthrough"
-    move_limit = len(route)
-    if args.train:
-        move_limit = STEP_LIMIT
-        title = f"SARSA(λ) training   Episode {episode_number}/{args.episodes}   ε {args.epsilon:g}"
-        if move:
-            mode = "Explore" if frame.roll < args.epsilon else "Greedy"
-            title += f"   {mode} {move.action}"
-    put(screen, 0, 0, title, accent)
-    put(screen, 1, 0, f"Move {index}/{move_limit}   {caption}   α {args.alpha:g}   γ {args.gamma:g}   λ {lambda_value:g}")
+    for row, heading in enumerate(headings):
+        put(screen, row, 0, heading, accent if row == 0 else 0)
 
     right_col = LEFT_WIDTH + 1
     right_width = width - right_col
     draw_board(screen.derwin(board_height, LEFT_WIDTH, 2, 0), position, accent)
     formula = screen.derwin(board_height, right_width, 2, right_col)
     formula.box()
-    put(formula, 0, 2, " Update and decay ", curses.A_BOLD)
-    error_formula = "δ = r − Q(now)" if move and move.terminal else "δ = r + γQ(next) − Q(now)"
-    put(formula, 1, 2, error_formula)
-    put(formula, 2, 2, f"Decay γλ = {args.gamma * lambda_value:.5g}", accent)
-    put(formula, 3, 2, "e ← γλ × e, then +1 for this move")
-    error_label = f"   δ {frame.error:+.4g}" if index else ""
-    put(formula, 4, 2, f"Q ← Q + α × δ × e{error_label}")
+    put(formula, 0, 2, f" {formula_title} ", curses.A_BOLD)
+    for row, line in enumerate(formulas, start=1):
+        put(formula, row, 2, line, accent if row == 2 else 0)
 
     changed = {cell for cell, (before, after) in frame.updates.items() if before != after}
     current = {(move.state, move.action)} if move else set()
@@ -152,6 +143,38 @@ def draw(screen, args, episode, index, lambda_value, episode_number, first_goal)
     trace_panel = screen.derwin(table_height, right_width, table_top, right_col)
     draw_marked_values(q_panel, f"Q-table · {len(changed)} changed", frame.q, changed, accent)
     draw_marked_values(trace_panel, "Traces · current move highlighted", frame.traces, current, accent)
+    put(screen, controls_row, 0, controls, curses.A_BOLD)
+    screen.refresh()
+    return True
+
+
+def trace_headings(args, episode, index, lambda_value, episode_number, title):
+    frame = episode.frames[index]
+    move = episode.route[index - 1] if index else None
+    caption = "Start · traces reset" if args.train else "Start"
+    if move:
+        result = episode_outcome(episode) if index == len(episode.route) else f"Moved {move.action}"
+        caption = f"{result}  r {move.reward:+g}"
+    move_limit = len(episode.route)
+    if args.train:
+        move_limit = STEP_LIMIT
+        title = f"{title}   Episode {episode_number}/{args.episodes}   ε {args.epsilon:g}"
+        if move:
+            mode = "Explore" if frame.roll < args.epsilon else "Greedy"
+            title += f"   {mode} {move.action}"
+    status = f"Move {index}/{move_limit}   {caption}   α {args.alpha:g}   γ {args.gamma:g}   λ {lambda_value:g}"
+    return title, status
+
+
+def draw(screen, args, episode, index, lambda_value, episode_number, first_goal):
+    frame = episode.frames[index]
+    move = episode.route[index - 1] if index else None
+    error_formula = "δ = r − Q(now)" if move and move.terminal else "δ = r + γQ(next) − Q(now)"
+    error_label = f"   δ {frame.error:+.4g}" if index else ""
+    formulas = (
+        error_formula, f"Decay γλ = {args.gamma * lambda_value:.5g}",
+        "e ← γλ × e, then +1 for this move", f"Q ← Q + α × δ × e{error_label}",
+    )
 
     controls = "Enter/→ Next  ← Back  Q Quit"
     if args.train:
@@ -161,12 +184,12 @@ def draw(screen, args, episode, index, lambda_value, episode_number, first_goal)
         controls += "  G Goal"
         if args.lambda_value is None:
             controls += "  1 λ=0  2 λ=0.5  3 λ=0.9"
-    put(screen, controls_row, 0, controls, curses.A_BOLD)
-    screen.refresh()
-    return True
+    title = "SARSA(λ) training" if args.train else "SARSA(λ) walkthrough"
+    headings = trace_headings(args, episode, index, lambda_value, episode_number, title)
+    return draw_trace_tables(screen, episode, index, headings, "Update and decay", formulas, controls)
 
 
-def print_trace(episode, epsilon):
+def print_trace(episode, epsilon, describe_update=None):
     for index, move in enumerate(episode.route, start=1):
         frame = episode.frames[index]
         outcome = f" · {episode_outcome(episode)}" if index == len(episode.route) else ""
@@ -176,6 +199,8 @@ def print_trace(episode, epsilon):
             choice = f" · {mode} (roll {frame.roll:.4g})"
         print(f"  Move {index} · {format_square(move.state)} {move.action} · r {move.reward:+g} · "
               f"target {frame.target:+.5g} · δ {frame.error:+.5g}{choice}{outcome}")
+        if describe_update is not None:
+            print(f"    {describe_update(frame)}")
         for (state, action), (before, after) in frame.updates.items():
             trace = frame.traces[state][action]
             print(f"    {format_square(state)} {action:<5} e {trace:.5g}   Q {before:+.5g} → {after:+.5g}")
@@ -207,8 +232,14 @@ def display(screen, args, route):
                       f"Traps {outcomes.count('Trap reached')}   Move limits {outcomes.count('Move limit')}")
         return
 
+    def draw_episode(screen, episode, index, selected, episode_number, first_goal):
+        return draw(screen, args, episode, index, values[selected], episode_number, first_goal)
+
+    browse_episodes(screen, experiments, 1 if len(values) > 1 else 0, draw_episode)
+
+
+def browse_episodes(screen, experiments, selected, draw_episode):
     init_screen()
-    selected = 1 if len(values) > 1 else 0
     episode_index = 0
     index = 0
     first_goal = next((i for i, episode in enumerate(experiments[selected])
@@ -216,7 +247,7 @@ def display(screen, args, route):
     while True:
         episodes = experiments[selected]
         episode = episodes[episode_index]
-        fits = draw(screen, args, episode, index, values[selected], episode_index + 1, first_goal)
+        fits = draw_episode(screen, episode, index, selected, episode_index + 1, first_goal)
         key = screen.get_wch()
         if key in ("q", "Q"):
             return
@@ -240,7 +271,7 @@ def display(screen, args, route):
             episode_index, index = episode_index + 1, 0
         elif key in ("p", "P") and episode_index > 0:
             episode_index, index = episode_index - 1, 0
-        elif key in ("1", "2", "3") and len(values) > 1:
+        elif len(experiments) > 1 and key in ("1", "2", "3")[:len(experiments)]:
             selected = int(key) - 1
 
 
