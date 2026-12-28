@@ -20,6 +20,8 @@ S . . .
 
 `S` is the start, `G` is the goal, `X` is a trap, and `#` is a wall. Reaching the goal pays **+1** and falling into the trap pays **−1**. Every other move costs **0.04**, including attempts to walk into a wall or off the grid. An episode starts at `S` and runs until the goal, the trap, or the 60-move limit. In play mode, use `w`, `a`, `s`, and `d`, pressing Enter after each move. Use `q` to quit.
 
+![Gridworld play mode after two moves up, with the current grid and cumulative reward visible](docs/screenshots/gridworld-play.png)
+
 ## How the agent learns
 
 The **state** is the current square. The **actions** are the four directions. The agent starts with a table of zeros, one **Q-value** for each combination of square and action. A Q-value estimates how much discounted reward the agent can collect if it takes that action and then follows the best moves it knows. A **policy** is the rule it uses to choose a move.
@@ -40,6 +42,8 @@ Suppose the agent is just left of the goal, and its Q-value for moving right is 
 At each checkpoint, the script pauses training and runs 100 **greedy** attempts, choosing the highest-valued move each time and breaking ties randomly. It reports how many attempts hit the goal, the trap, or the move limit, plus the mean sum of rewards before discounting. Evaluation leaves the Q-table alone.
 
 With the default seed, the agent goes from **13 successes out of 100** before training to **100 out of 100** after 500 training episodes. The final example route takes six moves and earns `5 × (−0.04) + 1 = 0.80`. The printed arrows show the preferred move at each square, including the starting square at bottom left. `?` marks a tie. The four Q-values printed below the map show how the agent ranks its first move.
+
+![Gridworld training output with evaluation checkpoints, the learned policy, and a six-move route](docs/screenshots/gridworld-training.png)
 
 Look at episodes 5 and 20 in the default run. All evaluation attempts time out at those checkpoints. The agent can learn to avoid a trap before it has learned a sequence that reaches the goal. Early greedy choices can keep it in place or send it around a loop.
 
@@ -68,7 +72,11 @@ Run the walkthrough in a macOS or Linux terminal with Python 3.10 or later. It u
 python3 q_learning_walkthrough.py
 ```
 
-Press **Enter** to advance through action selection, the observed reward, the target calculation, and the Q-value update. The formula panel plugs in the actual numbers, and the full table highlights the cell being updated. Press **N** to jump to the update for the current move, or **Q** to quit.
+![Q-learning walkthrough at the first update, with the grid, formula, and changed Q-value highlighted](docs/screenshots/q-learning.png)
+
+Press **Enter** to advance through action selection, the observed reward, the target calculation, and the Q-value update. The grid above the Q-table marks the agent with `@` and moves the marker when you reach **Observe the result**. The formula panel plugs in the actual numbers, and the full table highlights the cell being updated. Press **N** to jump to the update for the current move, or **Q** to quit.
+
+The walkthroughs label each square `(x,y)`, with `x` increasing to the right and `y` increasing downward from `(0,0)` in the top-left corner. The tables separate action columns with vertical lines and add horizontal row lines when the terminal has room.
 
 Use `--episodes 3` to follow the same table across three episodes. Pass `--alpha`, `--gamma`, `--epsilon`, or `--seed` to experiment with the same parameters as the original example. To print each move's calculations and updated table without pausing, add `--auto`.
 
@@ -92,6 +100,15 @@ The maximum looks at the highest Q-value in the next square's row. The differenc
 | `ε` (epsilon), `--epsilon` | `0.2` | The probability of choosing a move uniformly at random during training. Otherwise, the agent picks a highest-valued move and breaks ties randomly. At `0`, its choices are always greedy. At `1`, every training move is sampled randomly. |
 
 Each of these three parameters accepts values from `0` to `1`. `--episodes` sets the number of training episodes (default `500`), and `--seed` sets the random seed (default `7`) so you can repeat a run.
+
+### How epsilon picks a move
+
+Each time the agent chooses a move, it draws a random number from `0` up to `1` and compares it with epsilon. With the default `ε = 0.2`:
+
+- A roll of `0.12` is below epsilon, so the agent **explores** by picking uniformly among all four directions.
+- A roll of `0.73` is at or above epsilon, so the agent makes a **greedy** choice by picking a direction with the highest Q-value. If several directions tie, it picks randomly among them.
+
+If **up** is the only highest-valued direction, it gets picked **85%** of the time. The greedy branch contributes `80%`, and the random branch contributes `20% × 1/4 = 5%` because it can also pick **up**.
 
 ### Training pseudocode
 
@@ -121,3 +138,132 @@ For each training episode:
 ```
 
 For example, if moving right reaches the goal for `+1`, that move's target is `1` every time. With `α = 0.2`, the first update takes its Q-value from `0` to `0.20`. The second update closes 20% of the remaining `0.80` gap, taking it to `0.36`. During evaluation, the agent always picks a highest-valued move, breaks ties randomly, and leaves the table unchanged.
+
+## SARSA walkthrough
+
+SARSA uses the same grid and Q-table. Its name stands for **state, action, reward, next state, next action**.
+
+```sh
+python3 sarsa_walkthrough.py
+```
+
+![SARSA walkthrough on move five, using an exploratory next action to calculate the target](docs/screenshots/sarsa.png)
+
+The display has the same grid and controls. **Enter** advances through the four stages, **N** jumps to the update, and **Q** quits. In **Compute the target**, the walkthrough shows how the next action was picked and underlines its Q-value. On the following move, **Choose a move** shows that the action was carried forward. Both walkthroughs accept `--alpha`, `--gamma`, `--epsilon`, `--episodes`, `--seed`, and `--auto`.
+
+### Formula and action selection
+
+After observing `r` and `s_next`, SARSA picks `a_next` using its epsilon-greedy policy. With probability `ε`, it picks uniformly among the four moves. Otherwise, it picks a move with the highest Q-value, breaking ties randomly. It uses the value of the chosen move in the target and carries that same action forward to execute on the next turn.
+
+```text
+SARSA target      = r + γ × Q[s_next, a_next]
+Q-learning target = r + γ × max over moves b of Q[s_next, b]
+
+Both update Q[s, a] ← Q[s, a] + α × (target − Q[s, a])
+```
+
+SARSA is **on-policy** because the target follows the same policy that generates the agent's moves, including exploration. Q-learning is **off-policy** because its target assumes a greedy next move even while the agent explores during training. For both algorithms, the goal or trap ends the task and the target is simply `r`. At the 60-move limit, SARSA still samples a next action for the target on a nonterminal square, then resets for the next episode.
+
+### Training pseudocode
+
+```text
+Set Q[s, a] = 0 for every square where the agent can act and every move
+
+For each episode:
+    s = starting square
+    a = epsilon-greedy move at s
+
+    For up to 60 moves:
+        Take a and observe reward r and next square s_next
+        target = r
+
+        If s_next is neither the goal nor the trap:
+            a_next = epsilon-greedy move at s_next
+            target = r + γ × Q[s_next, a_next]
+
+        Q[s, a] = Q[s, a] + α × (target − Q[s, a])
+
+        If s_next is the goal or the trap:
+            End this episode
+
+        s, a = s_next, a_next
+```
+
+Try `python3 sarsa_walkthrough.py --seed 12 --epsilon 0.5 --auto` and look at moves 5 and 6. On move 5, SARSA picks **up** at the next square through exploration. Its Q-value is `−0.008`, so the target is `−0.04 + 0.95 × (−0.008) = −0.0476`. Q-learning would use the best Q-value at that same square (`0`), giving a target of `−0.04`. Move 6 confirms that SARSA follows through and moves **up**.
+
+## Compare 1-step and 3-step SARSA
+
+```sh
+python3 sarsa_comparison.py
+```
+
+![Side-by-side 1-step and 3-step SARSA tables and formulas at the goal, showing one versus three changed entries](docs/screenshots/sarsa-step-comparison.png)
+
+Both Q-tables start at zero and update along the same scripted route, `↑ ↑ ↑ → → →` on the original grid. Holding the route fixed lets you see the effect of the update length while both algorithms observe the same moves and rewards.
+
+Press **Enter** or **→** to move forward, **←** to go back, **G** to jump to the first goal, or **Q** to quit. The side-by-side tables highlight values that changed on that move. The panel above them shows the targets used in those updates. Add `--auto` for a text trace with the old and new values, or change `--alpha` and `--gamma` to experiment.
+
+The bottom algorithm panels show each method's steps, target formula, and the current move's Q-value changes. On a standard 24-row terminal, press **F** to switch between the Q-tables and the algorithm panels. With at least 38 rows, you can see both at once.
+
+1-step SARSA updates after every move. 3-step SARSA waits for three rewards before updating the earliest pending move. If the route continues, it adds `γ³ × Q(s₃, a₃)` using the action on the shared route. At the goal, it updates all remaining moves using the rewards through the end of the episode.
+
+With `α = 0.2` and `γ = 0.95`, the goal move changes these entries. The square labels match the walkthrough’s `(x,y)` display.
+
+| Q-table entry | 1-step value after the goal | 3-step value after the goal |
+| --- | ---: | ---: |
+| `(0, 0)`, right | −0.008, unchanged on this move | **+0.1649** |
+| `(1,0)`, right | −0.008, unchanged on this move | **+0.182** |
+| `(2,0)`, right | **+0.200** | **+0.200** |
+
+For `(0, 0)`, the 3-step target includes two move costs and the goal reward. It is `−0.04 + 0.95 × (−0.04) + 0.95² × 1 = 0.8245`. The old Q-value is zero, so the update gives `0.2 × 0.8245 = 0.1649`.
+
+## SARSA(λ) and eligibility traces
+
+```sh
+python3 sarsa_lambda_walkthrough.py
+```
+
+![SARSA lambda walkthrough at the goal with lambda set to 0.9, showing eligibility weights and changed Q-values](docs/screenshots/sarsa-lambda.png)
+
+The walkthrough replays the same route to the goal. The left table highlights Q-values changed by the current move, and the right table shows the eligibility weights used in that update. Press **Enter** or **→** to advance, **←** to go back, **G** to jump to the goal, and **Q** to quit. Press **1**, **2**, or **3** to compare `λ = 0`, `0.5`, and `0.9` on the same move. The walkthrough opens at `λ = 0.5`. Use `--lambda 0.8` for a custom value or `--auto` for a text trace.
+
+### How the update works
+
+SARSA(λ) computes the same one-step prediction error as SARSA. An **eligibility trace** is a weight for each square and action. That weight controls how much of the current error goes into the corresponding Q-value. This version uses **accumulating traces**. Every visit adds `1` to whatever trace remains from previous visits.
+
+```text
+At the start of the episode, set every trace e[x, b] to 0
+
+After taking action a at square s:
+    target = r + γ × Q[next square, next action]
+    At the goal or trap, target = r
+    δ = target − Q[s, a]
+
+    For every square x and action b: e[x, b] ← γ × λ × e[x, b]
+    e[s, a] ← e[s, a] + 1
+    For every square x and action b: Q[x, b] ← Q[x, b] + α × δ × e[x, b]
+```
+
+In the fixed-route walkthrough, the next action is the next move on the route. In training mode, the next action comes from the epsilon-greedy policy. The agent uses that action in the target and then executes it on the following move.
+
+### How the decay works
+
+The decay multiplies an old trace by **`γ × λ` on each move**. Without another visit, a trace that starts at `1` falls to `(γ × λ)^k` after `k` moves. Gamma still discounts the future Q-value in the target. Lambda controls how long earlier moves stay eligible for the current update.
+
+At `γ = 0.95` and `λ = 0.9`, the multiplier is `0.855`. A trace retains `85.5%` of its previous value on each move, so it goes `1 → 0.855 → 0.731025` after two moves. With `λ = 0.5`, the same trace falls to `0.225625`. With `λ = 0`, old traces are cleared before the current move receives weight `1`, which gives ordinary 1-step SARSA.
+
+Press **G** and switch among the presets. The agent moved right from `(0, 0)` two moves before the goal. On the goal move, the prediction error is `+1`. With `α = 0.2`, this adds `0.2 × 1 × 0.731025 = 0.146205` to that earlier move’s Q-value at `λ = 0.9`, compared with `0.045125` at `λ = 0.5` and `0` at `λ = 0`.
+
+### Train the agent to find its own route
+
+```sh
+python3 sarsa_lambda_walkthrough.py --train
+```
+
+![SARSA lambda training at its first goal in episode four, with the exploratory move and trace table visible](docs/screenshots/sarsa-lambda-training.png)
+
+The fixed-route demo uses breadth-first search with access to the whole grid to find a shortest safe route. Training mode skips that search. All Q-values begin at zero. From the current square, the agent picks a random direction with probability `ε` and otherwise picks a direction with the highest Q-value, breaking ties randomly. The rewards from trying moves change the Q-values, so later episodes can favor directions that helped it reach the goal. The display labels each move as **Explore** or **Greedy**.
+
+An episode ends at the goal, the trap, or the 60-move limit. The Q-table carries over and the eligibility traces reset. At a move limit on an ordinary square, the last update still uses the next action’s Q-value before the reset.
+
+Use **E** and **P** to jump to the start of the next or previous episode. **G** jumps to the first goal in the run. The default seed hits the trap in episode 1 and first reaches the goal in episode 4. Try `--seed 12` or `--epsilon 0.5` to see different routes, or add `--auto` to print the trajectory and outcome of each episode. Training defaults to 12 episodes at `λ = 0.5`. You can change these with `--episodes` and `--lambda`.

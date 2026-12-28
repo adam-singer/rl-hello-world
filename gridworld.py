@@ -2,7 +2,8 @@
 
 import argparse
 import random
-from collections import Counter
+from collections import Counter, deque
+from dataclasses import dataclass
 
 
 GRID = (
@@ -27,6 +28,15 @@ STATES = {
 START = next(state for state, tile in STATES.items() if tile == "S")
 
 
+@dataclass(frozen=True)
+class Transition:
+    state: tuple[int, int]
+    action: str
+    reward: float
+    next_state: tuple[int, int]
+    terminal: str | None
+
+
 def step(state, action):
     """Return the next state, reward, and terminal tile (or None)."""
     row, col = state
@@ -37,6 +47,26 @@ def step(state, action):
     if tile in REWARDS:
         return next_state, REWARDS[tile], tile
     return next_state, STEP_REWARD, None
+
+
+def goal_route():
+    """Find a shortest safe route using the same transitions as gridworld."""
+    queue = deque([(START, ())])
+    seen = {START}
+    while queue:
+        state, path = queue.popleft()
+        if len(path) == STEP_LIMIT:
+            continue
+        for action in ACTION_NAMES:
+            next_state, reward, terminal = step(state, action)
+            if terminal == "X" or next_state in seen:
+                continue
+            next_path = path + (Transition(state, action, reward, next_state, terminal),)
+            if terminal == "G":
+                return next_path
+            seen.add(next_state)
+            queue.append((next_state, next_path))
+    return ()
 
 
 def best_actions(values):
@@ -58,9 +88,9 @@ def choose_action(q, state, rng, epsilon):
     return rng.choice(choices), roll
 
 
-def q_update(old_value, reward, best_next, alpha, gamma):
-    """Compute the target and new Q-value. A terminal move has no best_next."""
-    target = reward if best_next is None else reward + gamma * best_next
+def q_update(old_value, reward, next_value, alpha, gamma):
+    """Compute the target and new Q-value. A terminal move has no next value."""
+    target = reward if next_value is None else reward + gamma * next_value
     return target, old_value + alpha * (target - old_value)
 
 
