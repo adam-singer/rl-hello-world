@@ -35,6 +35,8 @@ class Move:
     next_action: str | None = None
     next_roll: float | None = None
     carried_action: bool = False
+    target_lines: tuple[str, ...] | None = None
+    target_actions: tuple[str, ...] | None = None
 
 
 def describe_choice(action, roll, epsilon):
@@ -52,7 +54,7 @@ def phase_details(move, args):
     choice = [describe_choice(move.action, move.roll, args.epsilon)]
     if move.carried_action:
         choice.append("Carried from the previous target")
-    elif move.roll >= args.epsilon:
+    elif move.roll >= args.epsilon and move.target_lines is None:
         choice.append("Highest Q, with random tie breaks")
 
     observation = [f"{format_square(move.state)} → {format_square(move.next_state)}   r = {move.reward:+g}"]
@@ -62,7 +64,9 @@ def phase_details(move, args):
     elif move.number == STEP_LIMIT:
         observation.append("Move limit. Update before reset.")
 
-    if move.next_value is None:
+    if move.target_lines is not None:
+        target = move.target_lines
+    elif move.next_value is None:
         target = ("target = r at the goal or trap", f"       = {move.target:+.5g}")
     else:
         bootstrap = "max Q(next, ·)"
@@ -79,9 +83,10 @@ def phase_details(move, args):
         )
 
     gap = move.target - move.old_value
+    gap_line = (f"gap = {move.target:+.5g} − ({move.old_value:+.5g}) = {gap:+.5g}",)
     update = (
         "Q ← Q + α × (target − Q)",
-        f"gap = {move.target:+.5g} − ({move.old_value:+.5g}) = {gap:+.5g}",
+        *(gap_line if move.target_lines is None else ()),
         f"Q ← {move.old_value:+.5g} + {args.alpha:.4g} × ({gap:+.5g})",
         f"Q ← {move.new_value:+.5g}",
     )
@@ -164,7 +169,10 @@ def draw_table(panel, q, move, phase, accent):
     styles = {}
     if phase == 2 and move.next_value is not None:
         for action, value in q[move.next_state].items():
-            target_action = action == move.next_action if move.next_action else value == move.next_value
+            if move.target_actions is not None:
+                target_action = action in move.target_actions
+            else:
+                target_action = action == move.next_action if move.next_action else value == move.next_value
             if target_action:
                 styles[move.next_state, action] = curses.A_BOLD | curses.A_UNDERLINE
     cell = move.state, move.action
@@ -179,7 +187,13 @@ def draw(screen, q, move, phase, args, title):
     board_height = max(len(GRID), 3) + 2
     table_top = panel_top + board_height - 1  # Share the grid's bottom border.
     table_height = values_table_height(q, height - table_top - 2)
-    algorithm_height = max(18, table_top + table_height - panel_top)
+    details = phase_details(move, args)
+    phase_rows = [1, 4, 7, 12]
+    if move.target_lines is not None:
+        phase_rows = [1]
+        for lines in details[:-1]:
+            phase_rows.append(phase_rows[-1] + len(lines) + 1)
+    algorithm_height = max(18, table_top + table_height - panel_top, phase_rows[-1] + len(details[-1]) + 2)
     controls_row = panel_top + algorithm_height + 1
     needed_height = max(MIN_HEIGHT, controls_row + 1)
     if height < needed_height or width < MIN_WIDTH:
@@ -207,8 +221,7 @@ def draw(screen, q, move, phase, args, title):
     screen.addch(table_top, TABLE_WIDTH - 1, curses.ACS_RTEE)
     algorithm.box()
     put(algorithm, 0, 2, " Algorithm and formula ", curses.A_BOLD)
-    details = phase_details(move, args)
-    for index, row in enumerate((1, 4, 7, 12)):
+    for index, row in enumerate(phase_rows):
         marker = ">" if index == phase else " "
         heading_style = accent | curses.A_REVERSE if index == phase else curses.A_DIM
         put(algorithm, row, 2, f"{marker} {index + 1}. {PHASES[index]}", heading_style)
@@ -285,7 +298,7 @@ def walkthrough(screen, args, title, episode_moves):
     return True
 
 
-def run(title, description, episode_moves):
+def run(title, description, episode_moves, *, default_seed=7):
     parser = argparse.ArgumentParser(
         description=description, formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -293,7 +306,7 @@ def run(title, description, episode_moves):
     parser.add_argument("--epsilon", type=float, default=0.2, help="probability of a random move")
     parser.add_argument("--alpha", type=float, default=0.2, help="learning rate")
     parser.add_argument("--gamma", type=float, default=0.95, help="discount factor")
-    parser.add_argument("--seed", type=int, default=7, help="random seed")
+    parser.add_argument("--seed", type=int, default=default_seed, help="random seed")
     parser.add_argument("--auto", action="store_true", help="print every move and table without pausing")
     args = parser.parse_args()
     if args.episodes < 1:

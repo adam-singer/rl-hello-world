@@ -267,3 +267,43 @@ The fixed-route demo uses breadth-first search with access to the whole grid to 
 An episode ends at the goal, the trap, or the 60-move limit. The Q-table carries over and the eligibility traces reset. At a move limit on an ordinary square, the last update still uses the next action’s Q-value before the reset.
 
 Use **E** and **P** to jump to the start of the next or previous episode. **G** jumps to the first goal in the run. The default seed hits the trap in episode 1 and first reaches the goal in episode 4. Try `--seed 12` or `--epsilon 0.5` to see different routes, or add `--auto` to print the trajectory and outcome of each episode. Training defaults to 12 episodes at `λ = 0.5`. You can change these with `--episodes` and `--lambda`.
+
+## Expected SARSA walkthrough
+
+```sh
+python3 expected_sarsa_walkthrough.py
+```
+
+![Expected SARSA walkthrough on move two, showing action probabilities, weighted Q-values, and three targets](docs/screenshots/expected-sarsa.png)
+
+Press **Enter** to advance one stage, **N** to jump to the update, or **Q** to quit. At **Compute the target**, each row shows one possible action at the next square, its probability `π(a)`, its Q-value, and their product. The two targets below show what SARSA and Q-learning would compute from the same reward and Q-table. Only the Expected SARSA target updates the table. The SARSA comparison uses a separate random sample so it leaves the training agent’s choices independent of the comparison.
+
+The agent learns by exploring the grid, starting from a zero Q-table. Use `--episodes 3` to watch it carry the table into new episodes, or add `--auto` for the full text trace.
+
+### How to calculate the expectation
+
+Expected SARSA uses the average Q-value of the next square, weighted by the probability of each action under the agent’s policy.
+
+```text
+Expected next value = Σ over actions b of π(b | s_next) × Q[s_next, b]
+Target              = r + γ × expected next value
+Q[s, a]             ← Q[s, a] + α × (target − Q[s, a])
+```
+
+Under the walkthrough’s epsilon-greedy policy, every direction gets probability `ε / 4` from exploration. If `k` directions tie for the highest Q-value, each of those directions also gets `(1 − ε) / k` from the greedy branch. Equivalently, the expected next value is `(1 − ε) × highest Q + ε × mean Q`. The walkthrough uses the full probabilities in its calculations and rounds the numbers on screen.
+
+| Algorithm | Next-square value used in the target |
+| --- | --- |
+| SARSA | Q-value of one next action sampled from the policy |
+| Expected SARSA | Probability-weighted Q-value of all next actions |
+| Q-learning | Highest Q-value at the next square |
+
+By averaging over the next action, Expected SARSA removes the variation caused by drawing one action for the target. The agent still explores when it actually moves. This example is **on-policy** because the probabilities in the target come from the same epsilon-greedy policy the agent follows. At the goal or trap all three targets are just the reward. At the 60-move limit, an ordinary square still contributes its expected next value before the episode resets.
+
+### Work through move two
+
+The default seed `123` starts by moving up, so `Q[(0,3), up]` becomes `−0.008`. On move two, the agent returns to `(0,3)` and gets `−0.04`. At that square, the three other directions tie at zero. With `ε = 0.2`, up gets `5%` probability and each tied direction gets `5% + 80% / 3`.
+
+The weighted next value is `0.05 × (−0.008) = −0.0004`. With `γ = 0.95`, the Expected SARSA target is **`−0.04038`**. The comparison sample picks up, so SARSA’s target is `−0.0476`. Q-learning uses the highest next Q-value, `0`, giving a target of `−0.04`. With `α = 0.2` and an old value of zero, the Expected SARSA update sets `Q[(0,2), down]` to `−0.008076`.
+
+Try `--epsilon 0` to see the Expected SARSA and Q-learning targets agree on each displayed move. Try `--epsilon 1` to see the target use the simple average of the four Q-values.
